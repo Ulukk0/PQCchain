@@ -57,7 +57,7 @@ def test_hybrid_needs_both_signatures():
     migrate(bc, alia, victim)
     bc.mine_block()
     body = {"from": victim.address(), "to": attacker.address(),
-            "amount": 50, "seq": 0}
+            "amount": 50, "seq": 0, "chain_id": bc.chain_id}
     forged = dict(body, scheme="hybrid", pubkeys=victim.pubkeys(),
                   signature={"ecdsa": victim.ec.sign(body),
                              "mldsa": attacker.pq.sign(body)})
@@ -107,3 +107,21 @@ def test_tampered_block_detected():
 def test_zero_amount_rejected():
     bc, alia, bakyt = new_chain()
     assert rejected(bc, make_tx(alia, bakyt.address(), 0, 0))   
+
+def test_cross_chain_replay_rejected():
+    alia, bakyt = ecdsa_mod.Wallet(), ecdsa_mod.Wallet()
+    alloc = [(alia.address(), 100), (bakyt.address(), 50)]
+    main = Blockchain(alloc, chain_id="main")
+    fork = Blockchain(alloc, chain_id="fork")
+    tx = make_tx(alia, bakyt.address(), 10, 0, chain_id="main")
+    main.add_transaction(tx)          # в своей цепочке проходит
+    assert rejected(fork, tx)         # в чужой отклоняется
+
+
+def test_chain_id_cannot_be_rewritten():
+    alia, bakyt = ecdsa_mod.Wallet(), ecdsa_mod.Wallet()
+    alloc = [(alia.address(), 100), (bakyt.address(), 50)]
+    fork = Blockchain(alloc, chain_id="fork")
+    tx = make_tx(alia, bakyt.address(), 10, 0, chain_id="main")
+    tx["chain_id"] = "fork"           # атакующий переписывает поле
+    assert rejected(fork, tx)         # подпись больше не подходит

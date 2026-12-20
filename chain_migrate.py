@@ -5,7 +5,8 @@ import time
 import wallet as ecdsa_mod
 from hybrid import HybridWallet, verify_hybrid
 
-SYSTEM = "SYSTEM"  # источник начальных монет (только в генезисе)
+SYSTEM = "SYSTEM" 
+DEFAULT_CHAIN_ID = "pqchain-test" # источник начальных монет (только в генезисе)
 
 def sha256(data: str) -> str:
     return hashlib.sha256(data.encode()).hexdigest()
@@ -41,8 +42,8 @@ class Block:
 
 
 def tx_is_signed(tx: dict) -> bool:
-    body = {"from": tx["from"], "to": tx["to"],
-            "amount": tx["amount"], "seq": tx["seq"]}
+    body = {"from": tx["from"], "to": tx["to"], "amount": tx["amount"],
+            "seq": tx["seq"], "chain_id": tx.get("chain_id")}
     if tx["scheme"] == "ecdsa":
         return ecdsa_mod.verify(tx["from"], body, tx["signature"])
     if tx["scheme"] == "hybrid":
@@ -50,11 +51,10 @@ def tx_is_signed(tx: dict) -> bool:
     return False
 
 
-def make_tx(wallet, to_address, amount, seq):
-    """Создаёт подписанную транзакцию для ECDSA- или гибридного кошелька."""
+def make_tx(wallet, to_address, amount, seq, chain_id=DEFAULT_CHAIN_ID):
     scheme = "hybrid" if isinstance(wallet, HybridWallet) else "ecdsa"
     body = {"from": wallet.address(), "to": to_address,
-            "amount": amount, "seq": seq}
+            "amount": amount, "seq": seq, "chain_id": chain_id}
     tx = dict(body, scheme=scheme, signature=wallet.sign(body))
     if scheme == "hybrid":
         tx["pubkeys"] = wallet.pubkeys()
@@ -62,11 +62,14 @@ def make_tx(wallet, to_address, amount, seq):
 
 
 class Blockchain:
-    def __init__(self, allocations, difficulty=3, legacy_cutoff=None):
+    def __init__(self, allocations, difficulty=3, legacy_cutoff=None,
+                 chain_id=DEFAULT_CHAIN_ID):
         self.difficulty = difficulty
-        self.legacy_cutoff = legacy_cutoff   # с этого блока ECDSA запрещён
-        txs = [{"from": SYSTEM, "to": addr, "amount": amt,
-                "seq": 0, "scheme": "system"} for addr, amt in allocations]
+        self.legacy_cutoff = legacy_cutoff
+        self.chain_id = chain_id
+        txs = [{"from": SYSTEM, "to": addr, "amount": amt, "seq": 0,
+                "scheme": "system", "chain_id": chain_id}
+               for addr, amt in allocations]
         genesis = Block(0, "0" * 64, txs, timestamp=0)
         self.chain = [genesis]
         self.genesis_hash = genesis.hash
@@ -96,6 +99,8 @@ class Blockchain:
     def add_transaction(self, tx):
         if tx["from"] == SYSTEM or tx["amount"] <= 0:
             raise ValueError("Недопустимая транзакция")
+        if tx.get("chain_id") != self.chain_id:
+            raise ValueError("Транзакция для другой цепочки")
         if not tx_is_signed(tx):
             raise ValueError("Неверная подпись")
         if tx["scheme"] == "ecdsa" and not self.legacy_allowed(len(self.chain)):
@@ -120,6 +125,8 @@ class Blockchain:
             return False
         balances, seqs = {}, {}
         for tx in g.transactions:
+            if tx.get("chain_id") != self.chain_id:
+                    return False
             balances[tx["to"]] = balances.get(tx["to"], 0) + tx["amount"]
         for i in range(1, len(self.chain)):
             cur, prev = self.chain[i], self.chain[i - 1]
@@ -191,9 +198,10 @@ if __name__ == "__main__":
     assert rejected(bc, t)
     print("3. Кража со старого адреса Алии: отклонена (там уже пусто)")
 
-    # 4. То же, но против НОВОГО адреса: известен только ECDSA-ключ
+        # 4. То же, но против НОВОГО адреса: известен только ECDSA-ключ
     body = {"from": alia_new.address(), "to": attacker.address(),
-            "amount": 90, "seq": bc.next_seq(alia_new.address())}
+            "amount": 90, "seq": bc.next_seq(alia_new.address()),
+            "chain_id": bc.chain_id}
     forged = dict(body, scheme="hybrid", pubkeys=alia_new.pubkeys(),
                   signature={"ecdsa": alia_new.ec.sign(body),
                              "mldsa": attacker.pq.sign(body)})
