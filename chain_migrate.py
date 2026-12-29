@@ -198,7 +198,7 @@ if __name__ == "__main__":
     assert rejected(bc, t)
     print("3. Кража со старого адреса Алии: отклонена (там уже пусто)")
 
-        # 4. То же, но против НОВОГО адреса: известен только ECDSA-ключ
+    # 4. То же, но против НОВОГО адреса: известен только ECDSA-ключ
     body = {"from": alia_new.address(), "to": attacker.address(),
             "amount": 90, "seq": bc.next_seq(alia_new.address()),
             "chain_id": bc.chain_id}
